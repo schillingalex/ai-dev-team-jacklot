@@ -20,7 +20,7 @@ Use a dedicated unprivileged Linux account with Bash 4+, Git 2.35+, Python 3.10+
 (standard library), GitHub CLI, jq, util-linux flock, GNU coreutils, cron and
 Bubblewrap with enabled unprivileged user namespaces. Install the **native
 Codex CLI 0.180.0 binary** at `/opt/codex/0.180.0/bin/codex`. The cron path
-also includes `/usr/local/bin`, `/usr/bin` and `/bin`. Put project tooling under
+also includes `$HOME/bin`, `/usr/local/bin`, `/usr/bin` and `/bin`. Put project tooling under
 `/usr` and provision dependencies for offline use.
 
 Give the publisher a Git identity, authenticated Git transport, and a GitHub
@@ -40,6 +40,9 @@ or external services. Only link configuration suitable for model access.
 
 ## Install
 
+For a step-by-step installation that tests the runner on its own repository
+before enabling cron, follow the [VPS deployment walkthrough](jacklot-vps.md).
+
 Run the following from the directory containing the runner. Set
 `AGENT_RUNNER_HOME` to an absolute private directory outside the checkouts
 before setup to customize state. Keep that setting for manual runs.
@@ -56,8 +59,27 @@ CODEX_HOME="$AGENT_RUNNER_HOME/codex" codex login
 
 The installer immediately registers the cron block. The blank model and empty
 checkout list prevent new installations from claiming issues until configured.
-Reinstallation preserves both files. Set `model` in `config.json` to a model ID
-available to this Codex account. Add one checkout per line to `repos`. Use
+Reinstallation preserves both files.
+
+## Configure the model and repositories
+
+Edit `$AGENT_RUNNER_HOME/config.json` (default `~/.agent-runner/config.json`).
+Use a model ID and reasoning level available to the runner's Codex account.
+
+```json
+{
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium"
+}
+```
+
+`model` is required. `reasoning_effort` accepts `low`, `medium` or `high` and
+defaults to `medium` when omitted. Invalid values stop the run before it
+claims an issue. The runner reads both settings once per invocation and
+passes them as `--model` and `--effort` to Codex for every issue and PR
+follow-up. Changes take effect on the next invocation.
+
+Add one checkout per line to `$AGENT_RUNNER_HOME/repos`. Use
 absolute paths or a leading `~/`, unique checkout basenames, and whitespace-free
 paths and patterns. Optional setup globs select untracked regular files.
 
@@ -66,7 +88,7 @@ paths and patterns. Optional setup globs select untracked regular files.
 ~/website
 ```
 
-Run `agent-runner --dry-run` to inspect the model, queue and cleanup candidates.
+Run `agent-runner --dry-run` to inspect the model, effort, queue and cleanup candidates.
 Run `agent-runner` to process a tick immediately. Review `cron.log` and private
 `logs/<run>/` files for errors, Codex events, captured context and the result.
 Treat logs as sensitive. The worker timeout is one hour.

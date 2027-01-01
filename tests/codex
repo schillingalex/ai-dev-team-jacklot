@@ -4,9 +4,9 @@ if [[ $1 == --version ]]; then echo "codex-cli 0.180.0"; exit; fi
 [[ -z ${GH_TOKEN:-} && -z ${SSH_AUTH_SOCK:-} && ! -r $PWD/../../config.json ]]
 [[ -r /schema.json && ! -w .git && -r .env.local && ! -w .env.local ]]
 [[ $1 == --ask-for-approval && $2 == never && $3 == exec && $4 == --model ]]
-[[ $6 == --cd && $7 == "$PWD" ]]
+[[ $6 == --effort && $8 == --cd && $9 == "$PWD" ]]
 git log -1 --oneline >/dev/null
-echo "{\"model\":\"$5\"}"
+jq -cn --arg model "$5" --arg effort "$7" '{model:$model, reasoning_effort:$effort}'
 task=$(tail -1)
 mode=$(jq -r .body <<<"$task")
 message="Apply $mode"

@@ -19,13 +19,22 @@ if [[ $# -gt 1 || $state != /* || ! -r $state/repos ]]; then
     echo "Expected an absolute AGENT_RUNNER_HOME with a readable repos file" >&2
     exit 2
 fi
-model=$(jq -ers 'if length == 1 and (.[0].model | type == "string" and test("^[^[:space:][:cntrl:]-][^[:space:][:cntrl:]]*$"))
-    then .[0].model else error("expected a model ID") end' "$state/config.json") || {
-    echo "Invalid or missing model in $state/config.json" >&2
+settings=$(jq -ers '
+    if length != 1 or (.[0] | type) != "object" then error("expected one config object")
+    else {reasoning_effort: "medium"} + .[0] end
+    | if (.model | type) != "string" then error("expected a model ID")
+      elif (.model | test("^[^[:space:][:cntrl:]-][^[:space:][:cntrl:]]*\\z") | not)
+      then error("invalid model ID")
+      elif (.reasoning_effort | . == "low" or . == "medium" or . == "high")
+      then "\(.model)\t\(.reasoning_effort)"
+      else error("expected reasoning_effort low, medium or high") end
+' "$state/config.json") || {
+    echo "Invalid configuration in $state/config.json" >&2
     exit 2
 }
+IFS=$'\t' read -r model reasoning_effort <<<"$settings"
 if $dry; then
-    echo "Dry run with model $model"
+    echo "Dry run with model $model, effort $reasoning_effort"
 else
     exec 9>"$state/lock" || exit 1
     flock -n -E 75 9 || {
@@ -63,8 +72,9 @@ run_issue() {
     fi
     run=$(mktemp -d "$state/logs/${RUNNER_SOURCE##*/}-$number-$(date -u +%Y%m%dT%H%M%SZ)-XXXXXX") || return 1
     export RUNNER_LOG=$run
-    log "$RUNNER_REPO#$number ($reason), model $model, log $run"
+    log "$RUNNER_REPO#$number ($reason), model $model, effort $reasoning_effort, log $run"
     printf '%s\n' "$model" >"$run/model" || return 1
+    printf '%s\n' "$reasoning_effort" >"$run/reasoning_effort" || return 1
     github claim 2>>"$run/errors" || {
         rc=$?
         [[ $rc == 3 ]] && return 0
@@ -100,7 +110,8 @@ process_issue() {
     phase="recording PR feedback"
     github consume || return 1
     phase="running Codex"
-    "$runner_dir/worker.sh" "$model" <"$run/prompt" >"$run/events.jsonl" 2>"$run/stderr" || {
+    "$runner_dir/worker.sh" "$model" "$reasoning_effort" \
+        <"$run/prompt" >"$run/events.jsonl" 2>"$run/stderr" || {
         rc=$?
         if [[ $rc == 124 || $rc == 137 ]]; then phase="running Codex (timeout)"; fi
         return 1

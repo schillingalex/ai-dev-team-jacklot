@@ -31,7 +31,7 @@ exec timeout --kill-after=10s 3600s env -i PATH=/usr/local/bin:/usr/bin:/bin \
     --bind "$worktree" "$worktree" --ro-bind "$worktree/.git" "$worktree/.git" \
     --bind "$profile" /worker/.codex --ro-bind "$runner_dir/result.schema.json" /schema.json \
     --bind "$result" /result.json --chdir "$worktree" -- \
-    "$codex" --ask-for-approval never exec --model "$1" --cd "$worktree" \
+    "$codex" --ask-for-approval never exec --model "$1" --effort "$2" --cd "$worktree" \
     --sandbox workspace-write --no-subagents --web-search disabled \
     --ignore-user-config --ignore-rules --ephemeral --json \
     --output-schema /schema.json --output-last-message /result.json -

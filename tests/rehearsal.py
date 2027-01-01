@@ -60,10 +60,20 @@ def queue(mode, trigger=True):
 
 
 def tick(label, rc=0):
-    run("agent-runner", rc=rc)
+    output = run("agent-runner", rc=rc)
     if read()["history"][-2:] != [["agent-wip", "other"], [label, "other"]]:
         raise AssertionError(read())
     print("ok", read()["issue"]["body"], label, flush=True)
+    return output
+
+
+def verify_settings(model, effort):
+    log = next(path for path in (state / "logs").iterdir()
+               if (path / "model").read_text().strip() == model)
+    assert (log / "reasoning_effort").read_text().strip() == effort
+    assert json.loads((log / "events.jsonl").read_text()) == {
+        "model": model, "reasoning_effort": effort
+    }
 
 
 (home / "cron").write_text("# unrelated\n")
@@ -86,14 +96,19 @@ issue = dict(number=1, title="Example", body="initial", html_url="https://exampl
 fixture.write_text(json.dumps({"issue": issue, "pr": None, "reviews": [], "history": [],
                                "issues/1/comments": [], "issues/2/comments": [], "labels": []}))
 config = state / "config.json"
+assert json.loads(config.read_text())["reasoning_effort"] == "medium"
 for bad in ["{}", "{", '{"model":false}', '{"model":"  "}']:
     config.write_text(bad)
     run("agent-runner", rc=2)
+for bad in ["", "HIGH", "typo", False, None, 1, ["low"]]:
+    config.write_text(json.dumps({"model": "first", "reasoning_effort": bad}))
+    run("agent-runner", rc=2)
+assert not read()["labels"] and not read()["history"]
 config.write_text('{"model":"first"}')
 run(ROOT / "install.sh")
 assert (home / "cron").read_text().count("# BEGIN agent-runner") == 1
 assert "# unrelated" in (home / "cron").read_text()
-assert "first" in run("agent-runner", "--dry-run")
+assert "model first, effort medium" in run("agent-runner", "--dry-run")
 assert not read()["history"] and not work.exists() and not list((state / "logs").iterdir())
 with (state / "lock").open("w") as lock:
     fcntl.flock(lock, fcntl.LOCK_EX)
@@ -101,8 +116,8 @@ with (state / "lock").open("w") as lock:
 tick("agent-pr")
 assert git(source, "status", "--porcelain") == ""
 assert git(remote, "show", "agent/issue-1:file").endswith("initial")
-assert json.loads(next((state / "logs").glob("*/events.jsonl")).read_text())["model"] == "first"
-config.write_text('{"model":"second"}')
+verify_settings("first", "medium")
+config.write_text('{"model":"second","reasoning_effort":"high"}')
 (work / "local").write_text("unstaged")
 (work / "staged").write_text("staged")
 git(work, "add", "staged")
@@ -117,18 +132,21 @@ assert "idle" in run("agent-runner")
 data["reviews"].append(dict(node_id="review", user={"login": "maintainer"},
                             state="CHANGES_REQUESTED", body="feedback"))
 fixture.write_text(json.dumps(data))
-tick("agent-pr")
+revision_output = tick("agent-pr")
+assert "model second, effort high" in revision_output
 assert "idle" in run("agent-runner")
 assert git(work, "diff", "--cached", "--name-only") == "staged"
 assert git(work, "diff", "--name-only") == "local"
 assert git(remote, "show", "agent/issue-1:staged") == "baseline"
-assert any("second" in f.read_text() for f in (state / "logs").glob("*/events.jsonl"))
+verify_settings("second", "high")
+config.write_text('{"model":"third","reasoning_effort":"low"}')
 head = git(work, "rev-parse", "HEAD")
 queue("answer", False)
 data = read()
 data["pr"]["labels"] = [{"name": "agent"}]
 fixture.write_text(json.dumps(data))
 tick("agent-pr")
+verify_settings("third", "low")
 assert not read()["pr"]["labels"] and git(work, "rev-parse", "HEAD") == head
 data = read()
 data["issue"]["labels"].extend([{"name": "agent-wip"}, {"name": "agent"}])

@@ -1,0 +1,2 @@
+# Absolute or ~/ checkout path followed by optional untracked setup file globs.
+# ~/myproject .env.local config/dev-*.json

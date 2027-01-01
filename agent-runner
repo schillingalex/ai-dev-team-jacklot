@@ -1,0 +1,172 @@
+#!/usr/bin/env bash
+set -o pipefail
+if (( BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 4) )); then
+    # Older Bash treats a declared empty array as unset.
+    set -u
+fi
+umask 077
+export GIT_TERMINAL_PROMPT=0 GH_PROMPT_DISABLED=1
+export AGENT_RUNNER_HOME=${AGENT_RUNNER_HOME:-"$HOME/.agent-runner"}
+state=$AGENT_RUNNER_HOME
+runner_dir=$(dirname "$(realpath "$0")")
+dry=false
+case ${1:-} in
+    --dry-run) dry=true ;;
+    '') ;;
+    *) echo "Usage: agent-runner [--dry-run]" >&2; exit 2 ;;
+esac
+if [[ $# -gt 1 || $state != /* || ! -r $state/repos ]]; then
+    echo "Expected an absolute AGENT_RUNNER_HOME with a readable repos file" >&2
+    exit 2
+fi
+model=$(jq -ers 'if length == 1 and (.[0].model | type == "string" and test("^[^[:space:][:cntrl:]-][^[:space:][:cntrl:]]*$"))
+    then .[0].model else error("expected a model ID") end' "$state/config.json") || {
+    echo "Invalid or missing model in $state/config.json" >&2
+    exit 2
+}
+if $dry; then
+    echo "Dry run with model $model"
+else
+    exec 9>"$state/lock" || exit 1
+    flock -n -E 75 9 || {
+        rc=$?
+        if [[ $rc == 75 ]]; then echo "Another run is in progress"; exit 0; fi
+        exit "$rc"
+    }
+    mkdir -p "$state/logs" "$state/worktrees" || exit 1
+    if [[ $(codex --version) != "codex-cli 0.180.0" ]]; then
+        echo "Expected codex-cli 0.180.0 on PATH" >&2
+        exit 2
+    fi
+fi
+
+log() { echo "[$(date -u +%FT%TZ)] $*"; }
+github() { python3 -I "$runner_dir/github.py" "$@"; }
+workspace() { python3 -I "$runner_dir/workspace.py" "$@"; }
+
+run_issue() {
+    local number=$1 reason=$2 branch="agent/issue-$1" start="origin/$RUNNER_BASE"
+    local rc phase message label run
+    export RUNNER_ISSUE=$number RUNNER_REASON=$reason
+    export RUNNER_WORKTREE="$state/worktrees/${RUNNER_SOURCE##*/}-$number"
+    if $dry; then
+        if git -C "$RUNNER_SOURCE" show-ref --verify --quiet "refs/heads/$branch"; then
+            start=$branch
+        elif git -C "$RUNNER_SOURCE" ls-remote --exit-code origin "refs/heads/$branch" >/dev/null; then
+            start="origin/$branch"
+        else
+            rc=$?
+            [[ $rc == 2 ]] || return "$rc"
+        fi
+        log "Would run $RUNNER_REPO#$number ($reason), $branch from $start"
+        return
+    fi
+    run=$(mktemp -d "$state/logs/${RUNNER_SOURCE##*/}-$number-$(date -u +%Y%m%dT%H%M%SZ)-XXXXXX") || return 1
+    export RUNNER_LOG=$run
+    log "$RUNNER_REPO#$number ($reason), model $model, log $run"
+    printf '%s\n' "$model" >"$run/model" || return 1
+    github claim 2>>"$run/errors" || {
+        rc=$?
+        [[ $rc == 3 ]] && return 0
+        log "Claim failed for $RUNNER_REPO#$number, see $run/errors"
+        return 1
+    }
+    phase="reading GitHub context"
+    if process_issue >>"$run/runner.log" 2>>"$run/errors"; then
+        if [[ $(jq -r .status "$run/result.json") == needs_human ]]; then
+            label=agent-needs-human
+        else
+            label=agent-pr
+        fi
+        message=$(cat "$run/message")
+    else
+        label=agent-failed
+        message="Runner failed while $phase. Run log: logs/${run##*/}."
+        if [[ -f $run/pushed ]]; then message+=" Pushed $branch before the error."; fi
+    fi
+    log "$RUNNER_REPO#$number $label"
+    if ! github finish "$label" <<<"$message" 2>>"$run/errors"; then
+        log "GitHub status update incomplete for $RUNNER_REPO#$number, see $run/errors"
+        return 1
+    fi
+    [[ $label != agent-failed ]]
+}
+
+process_issue() {
+    github context || return 1
+    phase="preparing the worktree"
+    workspace prepare "${patterns[@]}" || return 1
+    cat "$runner_dir/prompt.md" "$run/task.json" >"$run/prompt" || return 1
+    phase="recording PR feedback"
+    github consume || return 1
+    phase="running Codex"
+    "$runner_dir/worker.sh" "$model" <"$run/prompt" >"$run/events.jsonl" 2>"$run/stderr" || {
+        rc=$?
+        if [[ $rc == 124 || $rc == 137 ]]; then phase="running Codex (timeout)"; fi
+        return 1
+    }
+    phase="validating the response or committing files"
+    workspace commit || return 1
+    phase="pushing the issue branch"
+    workspace push || return 1
+    phase="publishing the pull request or comment"
+    github publish >"$run/message" || {
+        rc=$?
+        if [[ $rc == 4 ]]; then phase="publishing (no commits ahead of the default branch)"; fi
+        return 1
+    }
+}
+
+run_repo() {
+    local remote info jobs number reason failed=0
+    export RUNNER_SOURCE=$1
+    shift
+    local -a patterns=("$@")
+    remote=$(git -C "$RUNNER_SOURCE" remote get-url origin) || return 1
+    info=$(gh repo view "$remote" --json nameWithOwner,defaultBranchRef) || return 1
+    RUNNER_REPO=$(jq -er .nameWithOwner <<<"$info") || return 1
+    RUNNER_BASE=$(jq -er .defaultBranchRef.name <<<"$info") || return 1
+    if [[ $RUNNER_BASE =~ ^agent/issue-[0-9]+$ ]]; then
+        log "Refusing to manage $RUNNER_REPO with an issue branch as default"
+        return 1
+    fi
+    export RUNNER_REPO RUNNER_BASE
+    if $dry; then
+        workspace preview "${patterns[@]}" || return 1
+    else
+        github labels || return 1
+        workspace cleanup "${patterns[@]}" || return 1
+    fi
+    jobs=$(github discover) || return 1
+    if [[ -z $jobs ]]; then log "$RUNNER_REPO idle"; return 0; fi
+    while read -r number reason; do
+        run_issue "$number" "$reason" || failed=1
+    done <<<"$jobs"
+    return "$failed"
+}
+
+# Validate all checkout names before the first claim. Never evaluate config as shell.
+entries=()
+names=()
+while IFS= read -r line || [[ -n $line ]]; do
+    read -r checkout rest <<<"$line"
+    [[ -z $checkout || $checkout == \#* ]] && continue
+    checkout=${checkout/#\~\//$HOME/}
+    checkout=$(realpath "$checkout") || exit 2
+    if [[ $checkout != "$(git -C "$checkout" rev-parse --show-toplevel)" || $checkout == *[[:space:]]* ]]; then
+        echo "Expected checkout root without spaces: $checkout" >&2
+        exit 2
+    fi
+    for name in "${names[@]}"; do
+        if [[ $name == "${checkout##*/}" ]]; then echo "Duplicate checkout name $name" >&2; exit 2; fi
+    done
+    names+=("${checkout##*/}")
+    entries+=("$checkout $rest")
+done <"$state/repos"
+
+status=0
+for entry in "${entries[@]}"; do
+    read -r -a fields <<<"$entry"
+    run_repo "${fields[@]}" </dev/null || { log "Errors in ${fields[0]}"; status=1; }
+done
+exit "$status"

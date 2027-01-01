@@ -1,0 +1,76 @@
+#!/usr/bin/env python3
+"""Small, stateful GitHub CLI fixture for the Linux rehearsal."""
+import json
+from pathlib import Path
+import sys
+
+file = Path.home() / "github.json"
+state = json.loads(file.read_text())
+issue = state["issue"]
+pr = state["pr"]
+args = sys.argv[1:]
+repo = "example/app"
+if args[0] == "repo":
+    print(json.dumps({"nameWithOwner": repo, "defaultBranchRef": {"name": "main"}}))
+    sys.exit()
+assert args[0] == "api"
+page = "--paginate" in args
+route = args[2 if page else 1].removeprefix(f"repos/{repo}/").split("?")[0]
+body = json.load(sys.stdin) if "--input" in args else None
+result = []
+if route == "labels":
+    if body:
+        state["labels"].append(body)
+    result = state["labels"]
+elif route == "issues":
+    if issue["state"] == "open" and {"name": "agent"} in issue["labels"]:
+        result = [issue]
+elif route == "issues/1":
+    result = issue
+elif route == "issues/1/labels":
+    issue["labels"] = [{"name": label} for label in body["labels"]]
+    state["history"].append(body["labels"])
+elif route in ("issues/1/comments", "issues/2/comments"):
+    thread = state[route]
+    if body:
+        thread.append(dict(body=body["body"], user={"login": "bot"}, created_at="2026"))
+    result = thread
+elif route == "issues/2/labels/agent":
+    pr["labels"] = []
+elif route == "pulls":
+    if body:
+        if state.get("fail_pr"):
+            sys.exit(1)
+        assert not pr and body["base"] == "main" and "Closes #1" in body["body"]
+        state["pr"] = dict(number=2, node_id="PR", labels=[], html_url="https://example/pr/2",
+                           head=dict(repo={"full_name": repo}, ref=body["head"]))
+        result = state["pr"]
+    else:
+        result = [pr] if pr else []
+elif route == "pulls/2/reviews":
+    result = state["reviews"]
+    if state.get("late_review") and {"name": "agent-wip"} in issue["labels"]:
+        state["late_review"] = False
+        state["reviews"] = result + [dict(node_id="late", user={"login": "maintainer"},
+                                         state="COMMENTED", body="follow up")]
+        file.write_text(json.dumps(state))
+elif route == "user":
+    result = {"login": "bot"}
+elif route.endswith("/permission"):
+    result = {"permission": "write" if "/maintainer/" in route else "read"}
+elif route == "graphql":
+    if body["variables"]["id"] == "PR":
+        field = "reviewThreads"
+        nodes = [dict(id="thread", isResolved=False, isOutdated=True, path="file", line=3)]
+    else:
+        field = "comments"
+        nodes = [dict(state="SUBMITTED", body="inline feedback", diffHunk="patch",
+                      pullRequestReview={"id": "review"})]
+    result = {"data": {"node": {field: {"nodes": nodes, "pageInfo": {"hasNextPage": False}}}}}
+else:
+    raise AssertionError(args)
+if body is not None and route != "graphql":
+    file.write_text(json.dumps(state))
+if page:
+    print("[]")
+print(json.dumps(result))

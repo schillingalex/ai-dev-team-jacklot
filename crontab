@@ -1,0 +1,3 @@
+# BEGIN agent-runner
+*/15 * * * * PATH=/opt/codex/0.180.0/bin:/usr/local/bin:/usr/bin:/bin AGENT_RUNNER_HOME=@STATE@ @RUNNER@ >> @LOG@ 2>&1
+# END agent-runner

@@ -1,10 +1,18 @@
 # GitHub issue runner
 
-A single Linux cron job checks the configured repositories every 15 minutes.
-Add `agent` to an issue to request a pull request. The runner keeps its checkout
-under `~/.agent-runner/worktrees/<checkout>-N` for local edits and follow-ups.
-Review and merge the PR on GitHub. See [the workflow specification](SPEC.md)
-for the full lifecycle.
+Add the `agent` label to an open GitHub issue to queue it for Codex. A Linux
+cron job checks all configured repositories every 15 minutes and processes
+one issue at a time.
+
+The runner marks the issue `agent-wip` and gives Codex the issue discussion
+and any PR feedback. Codex edits and tests the code in a persistent worktree
+at `~/.agent-runner/worktrees/<checkout>-N`, where N is the issue number.
+The runner validates the result, commits selected files, pushes the branch
+and opens or updates a PR for you to review and merge.
+
+The runner applies `agent-pr` when the PR is ready for review or a follow-up
+question has been answered. When the issue closes, the next run checks
+whether it can safely remove the worktree and local branch.
 
 ## Prepare the host
 
@@ -21,6 +29,7 @@ permissions and access to read collaborator permissions. Protect the default
 branch. Use credential-free remote URLs and keep publisher credentials outside
 the checkout, Git metadata and system tool directories. The runner reads
 `origin` and publishes to `agent/issue-N`. Create the `agent` label in each repo.
+The runner creates any missing status labels on each regular run.
 
 The worker starts with a clean environment and private home, PID namespace and
 temporary directory. Bubblewrap mounts the issue worktree writable, Git metadata

@@ -14,7 +14,17 @@ for path in /usr /bin /sbin /lib /lib64 /etc/ssl /etc/pki /etc/hosts /etc/resolv
     if [[ -e $path ]]; then mounts+=(--ro-bind "$path" "$path"); fi
 done
 if [[ $codex != /usr/* && $codex != /bin/* ]]; then
-    mounts+=(--ro-bind "$codex" "$codex")
+    # Native Codex launches sibling executables. Never expose the whole bin
+    # directory, which may also contain the publisher's credential helpers.
+    bin=$(dirname "$codex")
+    package=$(dirname "$bin")
+    for path in "$codex" "$bin/codex-code-mode-host" "$bin/codex-exec-server"; do
+        [[ -x $path ]] || { echo "Missing Codex executable: $path" >&2; exit 1; }
+        mounts+=(--ro-bind "$path" "$path")
+    done
+    for path in "$package/codex-package.json" "$package/codex-path/rg" "$package/codex-resources/bwrap"; do
+        if [[ -f $path ]]; then mounts+=(--ro-bind "$path" "$path"); fi
+    done
 fi
 jq -j '.links[] | ., "\u0000"' "$RUNNER_LOG/before.json" >"$RUNNER_LOG/mounts"
 while IFS= read -r -d '' source; do

@@ -1,6 +1,12 @@
 #!/bin/bash
 set -eu
 if [[ $1 == --version ]]; then echo "codex-cli 0.180.0"; exit; fi
+package=${0%/bin/codex}
+for helper in bin/codex-code-mode-host bin/codex-exec-server codex-path/rg codex-resources/bwrap; do
+    "$package/$helper"
+    [[ ! -w $package/$helper ]]
+done
+[[ -r $package/codex-package.json && ! -e $package/bin/gh ]]
 [[ -z ${GH_TOKEN:-} && -z ${SSH_AUTH_SOCK:-} && ! -r $PWD/../../config.json ]]
 [[ -r /schema.json && ! -w .git && -r .env.local && ! -w .env.local ]]
 [[ $1 == --ask-for-approval && $2 == never && $3 == exec && $4 == --model ]]

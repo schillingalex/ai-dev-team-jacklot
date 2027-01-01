@@ -23,7 +23,10 @@ whether it can safely remove the worktree and local branch.
 Use a dedicated unprivileged Linux account with Bash 4+, Git 2.35+, Python 3.10+
 (standard library), GitHub CLI, jq, util-linux flock, GNU coreutils, cron and
 Bubblewrap with enabled unprivileged user namespaces. Install the **native
-Codex CLI 0.180.0 binary** at `/opt/codex/0.180.0/bin/codex`. The cron path
+Codex CLI 0.180.0 package** under `/opt/codex/0.180.0`. Keep `codex`,
+`codex-code-mode-host` and `codex-exec-server` together in its `bin/`
+directory and preserve the bundled resources. The worker mounts these
+executables and selected package files read-only. The cron path
 also includes `$HOME/bin`, `/usr/local/bin`, `/usr/bin` and `/bin`. Put project tooling under
 `/usr` and provision dependencies for offline use.
 

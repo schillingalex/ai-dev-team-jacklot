@@ -23,6 +23,13 @@ env = dict(HOME=str(home), AGENT_RUNNER_HOME=str(state), PATH=f"{bin_dir}:/usr/l
 for name in ["gh", "codex"]:
     shutil.copyfile(ROOT / "tests" / name, bin_dir / name)
     (bin_dir / name).chmod(0o755)
+for name in ["bin/codex-code-mode-host", "bin/codex-exec-server",
+             "codex-path/rg", "codex-resources/bwrap"]:
+    helper = home / name
+    helper.parent.mkdir(exist_ok=True)
+    helper.write_text("#!/bin/sh\nexit 0\n")
+    helper.chmod(0o755)
+(home / "codex-package.json").write_text("{}")
 for name, content in {
     "crontab": 'if [ "$1" = -l ]; then cat "$HOME/cron"; else cp "$1" "$HOME/cron"; fi',
     "timeout": 'shift 2; exec /usr/bin/timeout --kill-after=1s 2s "$@"'

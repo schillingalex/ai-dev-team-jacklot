@@ -32,11 +32,12 @@ repo=schillingalex/ai-dev-team-jacklot
 checkout="$HOME/src/ai-dev-team-jacklot"
 mkdir -p "$HOME/bin" "$HOME/src" "$AGENT_RUNNER_HOME"/{codex,logs,worktrees}
 codex --version
+ls -l /opt/codex/0.180.0/bin/{codex,codex-code-mode-host,codex-exec-server}
 codex exec --help | grep -E -- '--effort|--model'
 crontab -l
 ```
 
-Expect `/home/jacklot`, `codex-cli 0.180.0` and both flags. “No crontab for jacklot” is expected before installation. If an existing cron entry is present, inspect it before proceeding.
+Expect `/home/jacklot`, `codex-cli 0.180.0`, three executable files and both flags. A standalone `codex` binary can report its version even when the workspace tool host is missing. “No crontab for jacklot” is expected before installation. If an existing cron entry is present, inspect it before proceeding.
 
 ## 2. Give the publisher access to this repository
 

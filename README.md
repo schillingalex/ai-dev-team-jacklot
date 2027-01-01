@@ -1,3 +1,7 @@
+This is an AI-generated implementation of [Jack Lot's AI dev team concept](https://themoderncoder.com/my-autonomous-ai-dev-team/)
+
+The [original repository](https://github.com/JackLot/devbox/tree/main/agent-runner) uses Claude Code. This implementation uses Codex CLI.
+
 # GitHub issue runner
 
 Add the `agent` label to an open GitHub issue to queue it for Codex. A Linux

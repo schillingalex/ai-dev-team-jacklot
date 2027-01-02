@@ -14,9 +14,26 @@ at `~/.agent-runner/worktrees/<checkout>-N`, where N is the issue number.
 The runner validates the result, commits selected files, pushes the branch
 and opens or updates a PR for you to review and merge.
 
-The runner applies `agent-pr` when the PR is ready for review or a follow-up
-question has been answered. When the issue closes, the next run checks
-whether it can safely remove the worktree and local branch.
+When the issue closes, the next run checks whether it can safely remove the
+worktree and local branch.
+
+## GitHub label lifecycle
+
+Create the `agent` label manually in each configured repository. The runner
+creates the four status labels automatically if they are missing during a
+regular run.
+
+| Label | Meaning | Maintainer action |
+| --- | --- | --- |
+| `agent` | Queues an open issue or requests another run from its open runner PR. | Apply it to start work. For a follow-up, leave a comment on the issue or PR and reapply it there. |
+| `agent-wip` | The runner has claimed the issue. While this label is present, the issue cannot be claimed again. | Wait for the run to finish. If the label is stale, verify the worker has stopped before removing it and reapplying `agent`. |
+| `agent-pr` | The runner opened or updated a PR, or answered a follow-up on an existing PR. | Review and merge the PR when ready. To request another pass, submit a review with feedback or comment and reapply `agent`. |
+| `agent-needs-human` | Codex needs a maintainer decision or input to proceed. | Answer the question in the issue or PR discussion and reapply `agent`. |
+| `agent-failed` | The runner encountered an error while processing the claimed issue. | Read the failure comment and the referenced run log, fix the problem, and reapply `agent`. |
+
+The runner removes `agent` from the issue when it claims it and from the PR
+when it consumes the queued PR feedback. The four status labels go on the
+issue. Each new status replaces the previous runner status.
 
 ## Prepare the host
 
@@ -32,8 +49,7 @@ user account with repository-scoped Contents, Issues and Pull Requests write
 permissions and access to read collaborator permissions. Protect the default
 branch. Use credential-free remote URLs and keep publisher credentials outside
 the checkout, Git metadata and system tool directories. The runner reads
-`origin` and publishes to `agent/issue-N`. Create the `agent` label in each repo.
-The runner creates any missing status labels on each regular run.
+`origin` and publishes to `agent/issue-N`.
 
 The worker starts with a clean environment and private home, PID namespace and
 temporary directory. Bubblewrap mounts the issue worktree writable, Git metadata
